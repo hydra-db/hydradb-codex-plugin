@@ -1,0 +1,28 @@
+// The host that runs this plugin, as the suite needs to know it: where the host registers the
+// plugin's hooks, which environment it hands the runner, the JSON shape it reads back from a
+// hook, how its commands start the engine, and the labels the plugin stores. The engine is the
+// same in every HydraDB coding-agent plugin; this table is what differs.
+
+export const HOST = Object.freeze({
+  id: "codex",
+  name: "Codex",
+  source: "codex-plugin",
+  // `nested`: { hooks: { Event: [{ matcher, hooks: [{ command, timeout, async }] }] } }.
+  // `flat`: { hooks: { event: [{ command }] } }.
+  hooks: { file: "hooks/hooks.json", style: "nested" },
+  // The variables the host sets for the plugin's root and data directories. A null data
+  // variable means the host sets none and the engine keeps its data in the project.
+  env: { root: "PLUGIN_ROOT", data: "PLUGIN_DATA" },
+  // `nested`: { hookSpecificOutput: { hookEventName, additionalContext } }.
+  // `flat`: { additional_context }.
+  output: "nested",
+  // How the host's commands and skills start the engine: `runner` is scripts/run-plugin.sh,
+  // `node` is scripts/plugin.mjs.
+  commands: "runner",
+  // A JS shim the host loads instead of a hooks file, or null.
+  adapter: null
+});
+
+export const NOTE_TITLE = `${HOST.name} manual memory`;
+export const sessionTitle = (sessionId) => `${HOST.name} session ${sessionId}`;
+export const TRANSCRIPT_HEADING = `# ${HOST.name} session`;
