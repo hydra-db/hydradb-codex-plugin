@@ -10,15 +10,17 @@ export const HOST = Object.freeze({
   // `nested`: { hooks: { Event: [{ matcher, hooks: [{ command, timeout, async }] }] } }.
   // `flat`: { hooks: { event: [{ command }] } }.
   hooks: { file: "hooks/hooks.json", style: "nested" },
-  // The variables the host sets for the plugin's root and data directories. A null data
-  // variable means the host sets none and the engine keeps its data in the project.
-  env: { root: "PLUGIN_ROOT", data: "PLUGIN_DATA" },
+  // The variables the host sets for the plugin's root and data directories. With no data
+  // variable the engine keeps its data in the project.
+  env: { root: ["PLUGIN_ROOT","CLAUDE_PLUGIN_ROOT"], data: ["PLUGIN_DATA","CLAUDE_PLUGIN_DATA"] },
   // `nested`: { hookSpecificOutput: { hookEventName, additionalContext } }.
   // `flat`: { additional_context }.
   output: "nested",
   // How the host's commands and skills start the engine: `runner` is scripts/run-plugin.sh,
   // `node` is scripts/plugin.mjs.
-  commands: "runner",
+  commands: "node",
+  // The script the check command runs first, which must stay offline.
+  check: "scripts/check.mjs",
   // A JS shim the host loads instead of a hooks file, or null.
   adapter: null
 });

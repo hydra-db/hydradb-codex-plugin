@@ -95,7 +95,7 @@ export async function createSandbox(label, settings = {}) {
   const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), `hydradb-e2e-${label}-`)));
   const home = path.join(base, "home");
   const workspace = path.join(base, `ws-${label}`);
-  const dataDir = HOST.env.data ? path.join(base, "plugin-data") : path.join(workspace, ".hydradb-plugin-data");
+  const dataDir = HOST.env.data.length ? path.join(base, "plugin-data") : path.join(workspace, ".hydradb-plugin-data");
   await fs.mkdir(home, { recursive: true });
   await fs.mkdir(dataDir, { recursive: true });
   await fs.mkdir(path.join(workspace, ".git"), { recursive: true });
@@ -113,8 +113,8 @@ export async function createSandbox(label, settings = {}) {
       return {
         PATH: process.env.PATH || "/usr/bin:/bin",
         HOME: home,
-        ...(HOST.env.data ? { [HOST.env.data]: dataDir } : {}),
-        ...(HOST.env.root ? { [HOST.env.root]: PLUGIN_ROOT } : {}),
+        ...Object.fromEntries(HOST.env.data.map((name) => [name, dataDir])),
+        ...Object.fromEntries(HOST.env.root.map((name) => [name, PLUGIN_ROOT])),
         ...sandbox.settings,
         ...overrides
       };

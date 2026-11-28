@@ -523,7 +523,7 @@ describe("whole run", () => {
   test("npm run check sends no request from a configured shell", async () =>
     isolated("check-env", {}, async ({ sim }) => {
       // A developer shell configured for HydraDB; check.mjs passes it to its subprocesses.
-      const run = await runProcess(process.execPath, [path.join(PLUGIN_ROOT, "scripts", "check.mjs")], {
+      const run = await runProcess(process.execPath, [path.join(PLUGIN_ROOT, HOST.check)], {
         cwd: PLUGIN_ROOT,
         env: {
           PATH: process.env.PATH,
