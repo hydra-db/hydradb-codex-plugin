@@ -465,9 +465,7 @@ export class HydraClient {
           maxResults: options.maxResults || 6,
           alpha: 0.8,
           recencyBias: options.recencyBias ?? 0,
-          graphContext: options.graphContext ?? true,
-          includeTableSql: options.includeTableSql ?? options.include_table_sql,
-          tableLimit: options.tableLimit ?? options.table_limit
+          graphContext: options.graphContext ?? true
         },
         { timeoutMs: options.timeoutMs ?? this.requestTimeoutMs }
       )
@@ -484,9 +482,7 @@ export class HydraClient {
           maxResults: options.maxResults || 6,
           alpha: 0.8,
           recencyBias: options.recencyBias ?? 0,
-          graphContext: options.graphContext ?? true,
-          includeTableSql: options.includeTableSql ?? options.include_table_sql,
-          tableLimit: options.tableLimit ?? options.table_limit
+          graphContext: options.graphContext ?? true
         },
         { timeoutMs: options.timeoutMs ?? this.requestTimeoutMs }
       )
