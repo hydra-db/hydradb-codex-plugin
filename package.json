@@ -26,6 +26,7 @@
     "hooks",
     "scripts",
     "tests/openapi-query.test.mjs",
+    "tests/engine.test.mjs",
     "skills",
     "README.md",
     "LICENSE",
