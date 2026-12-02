@@ -10,7 +10,7 @@ HydraDB Claude Code plugin, on the same underlying engine (`scripts/plugin.mjs`)
 ## Prerequisites
 
 - Node.js >= 18 and npm
-- A HydraDB account (API key + tenant ID) - [hydradb.com](https://hydradb.com)
+- A HydraDB account (API key + database) - [hydradb.com](https://hydradb.com)
 - Codex
 
 ## Quick start
@@ -18,8 +18,11 @@ HydraDB Claude Code plugin, on the same underlying engine (`scripts/plugin.mjs`)
 ```bash
 make bootstrap
 export HYDRADB_API_KEY="your-api-key"
-export HYDRADB_DATABASE="your-tenant-id"
+export HYDRADB_DATABASE="your-database"
 ```
+
+`make bootstrap` also creates `config.json` in this folder. The plugin reads that file only when
+`HYDRADB_PLUGIN_CONFIG` names it: `export HYDRADB_PLUGIN_CONFIG="$PWD/config.json"`.
 
 Add a local marketplace entry in your project's `.agents/plugins/marketplace.json`
 pointing at this folder, then enable the plugin in `.codex/config.toml`. See the
