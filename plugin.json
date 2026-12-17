@@ -9,7 +9,7 @@
     "url": "https://hydradb.com"
   },
   "homepage": "https://docs.hydradb.com/",
-  "repository": "https://github.com/hydra-db/hydradb-codex",
+  "repository": "https://github.com/hydra-db/hydradb-codex-plugin",
   "license": "Apache-2.0",
   "keywords": [
     "hydradb",
@@ -20,7 +20,6 @@
   ],
   "extensions": {
     "com.openai": {
-      "hooks": "./hooks/hooks.json",
       "interface": {
         "displayName": "HydraDB",
         "shortDescription": "Persistent memory for Codex, powered by HydraDB.",
@@ -28,7 +27,10 @@
         "developerName": "HydraDB",
         "category": "Productivity",
         "capabilities": ["Read", "Write"],
-        "brandColor": "#10A37F"
+        "brandColor": "#10A37F",
+        "privacyPolicyURL": "https://hydradb.com/privacy-policy",
+        "termsOfServiceURL": "https://hydradb.com/terms-of-service",
+        "logo": "./assets/icon.png"
       }
     }
   }

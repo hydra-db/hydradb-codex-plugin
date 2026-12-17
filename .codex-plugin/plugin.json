@@ -5,7 +5,6 @@
   "author": {
     "name": "HydraDB"
   },
-  "hooks": "./hooks/hooks.json",
   "skills": "./skills",
   "interface": {
     "supportURL": "https://github.com/hydra-db/hydradb-codex-plugin/issues",
