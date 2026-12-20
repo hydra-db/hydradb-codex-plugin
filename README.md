@@ -3,9 +3,11 @@
 Persistent, cross-session memory for [Codex](https://developers.openai.com/plugins/build/plugins),
 powered by [HydraDB](https://hydradb.com).
 
-It recalls relevant notes when you send a prompt, syncs your markdown docs into
-HydraDB, and saves conversations as durable memories - the same behavior as the
-HydraDB Claude Code plugin, on the same underlying engine (`scripts/plugin.mjs`).
+It connects Codex to the hosted HydraDB MCP server at `https://mcp.hydradb.com`,
+so Codex can search and recall saved notes and workspace docs and save new
+memories with the MCP tools. Bundled skills cover recall, search, ingest, setup,
+and diagnostics. This plugin ships no lifecycle hooks, so nothing runs
+automatically at prompt time.
 
 ## Prerequisites
 
