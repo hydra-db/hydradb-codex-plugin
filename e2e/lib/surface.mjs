@@ -23,7 +23,10 @@ export function registeredHooks() {
       timeoutMs: 30000
     }));
   }
-  const config = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, HOST.hooks.file), "utf8"));
+  const hooksFile = path.join(PLUGIN_ROOT, HOST.hooks.file);
+  // The plugin ships no hooks file when it registers no hooks.
+  if (!fs.existsSync(hooksFile)) return [];
+  const config = JSON.parse(fs.readFileSync(hooksFile, "utf8"));
   const hooks = [];
   for (const [event, entries] of Object.entries(config.hooks || {})) {
     for (const entry of entries) {

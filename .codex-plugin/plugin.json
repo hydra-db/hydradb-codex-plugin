@@ -1,11 +1,10 @@
 {
   "name": "hydradb",
   "version": "1.1.0",
-  "description": "Secure HydraDB automation for Codex with workspace sync, prompt recall, and conversation capture.",
+  "description": "HydraDB memory for Codex through the hosted HydraDB MCP server and bundled skills for recall, search, and ingest.",
   "author": {
     "name": "HydraDB"
   },
-  "hooks": "./hooks/hooks.json",
   "skills": "./skills",
   "interface": {
     "supportURL": "https://github.com/hydra-db/hydradb-codex-plugin/issues",
