@@ -133,7 +133,7 @@ function redactStructured(value, credentials) {
         : redactStructured(entry, credentials)
     ])
   );
-  return value;
+  return value != null && credentials?.has(String(value)) ? "[REDACTED]" : value;
 }
 
 function sanitizeNode(node) {

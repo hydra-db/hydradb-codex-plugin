@@ -11,8 +11,10 @@
 // budgets, and send API-Version: 2 (the SDK does this).
 
 import { readFileSync } from "node:fs";
+import { STATUS_CODES } from "node:http";
 import { isDeepStrictEqual } from "node:util";
 import { HydraDBClient, HydraDBError, HydraDBTimeoutError } from "../../vendor/hydradb-sdk.mjs";
+import { redactRecallText, tableCredentials } from "../recall-prompt.mjs";
 import { redactSecrets, registerSecret } from "../sanitize.mjs";
 
 const DEFAULT_API_BASE = "https://api.hydradb.com";
@@ -89,6 +91,15 @@ function isUnreachable(error) {
   return false;
 }
 
+function queryDiagnostic(body) {
+  if (!body || typeof body !== "object") return "";
+  const detail = [body.error?.message, body.detail?.message, body.message, body.data?.error?.message,
+    body.data?.message, body.error, body.detail].find((value) => typeof value === "string" && value.trim());
+  if (!detail) return "";
+  const table = body.data?.tabular_data ?? body.data?.tabularData ?? body.tabular_data ?? body.tabularData;
+  return redactRecallText(detail, tableCredentials(table?.records)).trim().split("\n", 1)[0].slice(0, 300);
+}
+
 function translateError(error, label, timeoutMs) {
   if (error instanceof HydraWrapperError) {
     return error;
@@ -101,6 +112,10 @@ function translateError(error, label, timeoutMs) {
   }
   if (error instanceof HydraDBError) {
     const status = error.statusCode != null ? ` with ${error.statusCode}` : "";
+    if (label === "/query") {
+      const diagnostic = queryDiagnostic(error.body) || STATUS_CODES[error.statusCode] || "the server reported failure";
+      return new HydraWrapperError(`${label} failed${status}: ${diagnostic}`);
+    }
     const body = coerceBody(error.body);
     return new HydraWrapperError(redactSecrets(`${label} failed${status}${body ? `: ${body}` : ""}`));
   }
@@ -341,9 +356,7 @@ export function createHydraWrapper({
       };
       const envelope = await call("/query", timeoutMs, () => client.query(request, requestOptions(timeoutMs)));
       if (isEnvelopeSuccessFalse(envelope) || envelope?.data?.success === false) {
-        const detail = envelope.error?.message ?? envelope.message ?? envelope.data?.error?.message ?? envelope.data?.message;
-        const message = typeof detail === "string" ? redactSecrets(detail).slice(0, 300) : "";
-        throw new HydraWrapperError(`/query failed: ${message || "the server reported failure"}`);
+        throw new HydraWrapperError(`/query failed: ${queryDiagnostic(envelope) || "the server reported failure"}`);
       }
       const data = unwrapAndNormalize(envelope);
       if (!data || !(Array.isArray(data.chunks) || data.chunks === null)) {

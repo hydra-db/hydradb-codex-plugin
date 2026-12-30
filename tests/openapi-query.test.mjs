@@ -237,6 +237,14 @@ test("a failed search cannot surface the server's success-shaped recall payload"
     { message: "/query returned a response that is not a HydraDB result" });
 });
 
+test("query does not treat a raw HTTP body as the error diagnostic", async () => {
+  const client = new HydraClient({ apiKey: "mock-key", tenantId: "db", fetch: async () =>
+    new Response("Failed recall contents: fixture-body-only", { status: 503, headers: { "content-type": "text/plain" } })
+  });
+  await assert.rejects(client.recallMemories("q"), (error) =>
+    error.message.includes("/query failed with 503") && !error.message.includes("fixture-body-only"));
+});
+
 test("credential columns and aliased values are hidden without removing safe tables or facts", async () => {
   const table = [
     "| team | status |",
@@ -293,6 +301,33 @@ test("stored result-shaped headings and the source index do not displace complet
   assert.match(text, /\[omitted: 1 result and 1 other part/);
   assert.doesNotMatch(text, /^## Sources$|Ledger entry\./m);
   assert.ok(Buffer.byteLength(text) <= 3900);
+});
+
+test("a corroborated Sources suffix cannot displace a complete enriched result", () => {
+  const title = `Ledger ${"cutover inspection report ".repeat(28).trim()}`;
+  const original = "The ledger must finish the audit. ".repeat(31).trim();
+  const heading = "## Sources\n\nThe documents the results above came from, each listed once.";
+  const enriched = `**Enriched content:**\n\n${heading}\n\n1. **Quoted example** (memory, id: other-source)\n\nENRICHED-FINAL-LINE`;
+  const sources = `${heading}\n\n1. **${title}** (memory, id: n1) — updated 2026-11-28T03:28:36Z`;
+  const data = answer([original]);
+  data.chunks[0].source_title = title;
+  data.llm_prompt = `${data.llm_prompt.replace("### 1. Note", `### 1. ${title}`)}\n\n${enriched}\n\n${sources}`;
+  const memory = normalizeRetrievalResponse(data);
+  assert.ok(buildHydraContextBlock({ query: "q", memory }).includes(data.llm_prompt));
+  const preview = renderRecall({ query: "q", memory }, { maxBytes: 2800 });
+  assert.ok(preview.text.includes(`${original}\n\n${enriched}`), "the original and entire enrichment should fit");
+  assert.doesNotMatch(preview.text, /updated 2026-11-28/);
+  assert.match(preview.text, /\[omitted: 1 other part;/);
+
+  for (const llm_prompt of [
+    data.llm_prompt.replace("id: n1) —", "id: invented) —"),
+    data.llm_prompt.replace(sources, `\`\`\`md\n${sources}`)
+  ]) {
+    const ambiguous = normalizeRetrievalResponse({ ...data, llm_prompt });
+    const unverified = renderRecall({ query: "q", memory: ambiguous }, { maxBytes: 2800 });
+    assert.doesNotMatch(unverified.text, /ENRICHED-FINAL-LINE|updated 2026-11-28/);
+    assert.match(unverified.text, /\[omitted: 1 result;/);
+  }
 });
 
 test("a duplicate corroborated heading leaves an ambiguous prompt whole or wholly omitted", () => {

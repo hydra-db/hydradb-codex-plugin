@@ -991,14 +991,17 @@ async function handleSaveSession(args) {
 }
 
 async function handleRecall(args, commandName = "recall") {
-  const jsonMode = args.includes("--json");
-  const inlineArg = args.find((arg) => arg.startsWith("--max-inline-bytes="));
+  const terminator = args.indexOf("--");
+  const options = terminator === -1 ? args : args.slice(0, terminator);
+  const literal = terminator === -1 ? [] : args.slice(terminator + 1);
+  const jsonMode = options.includes("--json");
+  const inlineArg = options.find((arg) => arg.startsWith("--max-inline-bytes="));
   const maxBytes = inlineArg ? Number(inlineArg.slice("--max-inline-bytes=".length)) : HOST.commandOutputBytes;
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 512 || (jsonMode && inlineArg)) {
     throw new Error("--max-inline-bytes must be an integer of at least 512 and is only for plain query output");
   }
   const runtime = await getRuntime();
-  const rawQuery = args.filter((arg) => arg !== "--json" && arg !== inlineArg).join(" ").trim();
+  const rawQuery = [...options.filter((arg) => arg !== "--json" && arg !== inlineArg), ...literal].join(" ").trim();
   const query = redactSecrets(rawQuery).trim();
   if (!query) {
     throw new Error(`${commandName} requires a query`);

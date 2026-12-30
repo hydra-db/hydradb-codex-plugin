@@ -595,6 +595,73 @@ describe("every hook and command against good answers", { concurrency: 8 }, () =
     })
   );
 
+  test("one-column rows and numeric credentials are redacted on every model-facing surface", async () =>
+    isolated("one-column-recall", {}, async ({ sim, sb }) => {
+      const unsafe = ["fixture-bare-cell", "924671", "182951"];
+      const facts = "## Related facts | Ledger\n\nFacts from the knowledge graph.\n\n- The ledger rolls over after 12 days.";
+      sim.setQueryResponse("memory", { success: true, data: {
+        chunks: [],
+        tabular_data: { records: [{ db_password: Number(unsafe[2]), raw_alias: Number(unsafe[2]) }] },
+        llm_prompt: [
+          "## Table query", "", "| db_password |", "| --- |",
+          unsafe[0], unsafe[1], facts, "", `- Mirrored credential value: ${unsafe[2]}`
+        ].join("\n")
+      } });
+      const input = hookInput.userPromptSubmit(sb, "one-column", "ledger facts");
+      const hook = await runHook(sb, "user-prompt-submit", input);
+      assertHookContract("user-prompt-submit", hook);
+      const plain = await sb.run(["query", "ledger facts"]);
+      const json = parseStdoutJson((await sb.run(["query", "--json", "ledger facts"])).stdout);
+      for (const text of [hookContext(parseStdoutJson(hook.stdout)), plain.stdout, json.additionalContext]) {
+        assert.ok(text.includes(facts), "redacting the table must preserve nearby facts");
+        assert.match(text, /\[REDACTED\][ \t]*\n[ \t]*\[REDACTED\]/);
+        for (const value of unsafe) assert.ok(!text.includes(value), "an unsafe cell or value reached the model");
+      }
+      assert.deepEqual(json.memory.tabularData.records, [{ db_password: "[REDACTED]", raw_alias: "[REDACTED]" }]);
+    })
+  );
+
+  test("partial recall exposes the failed side's status and safe diagnostic, not its response body", async () =>
+    isolated("failed-recall-body", { HYDRADB_SEARCH_MODE: "both" }, async ({ sim, sb }) => {
+      const unsafe = ["fixture-failed-prompt", "fixture-body-credential", "fixture-error-secret"];
+      sim.setQueryResponse("memory", { success: true, data: {
+        chunks: [], llm_prompt: "The ledger decision remains usable."
+      } });
+      sim.setQueryResponse("knowledge", {
+        success: false,
+        error: { code: "INSUFFICIENT_CREDITS", message: `Credits exhausted (api_key=${unsafe[2]})` },
+        data: {
+          chunks: [], llm_prompt: unsafe[0],
+          tabular_data: { records: [{ password: unsafe[1] }] }
+        }
+      }, 402);
+      const hook = await runHook(sb, "user-prompt-submit", hookInput.userPromptSubmit(sb, "partial", "ledger"));
+      assertHookContract("user-prompt-submit", hook);
+      const plain = await sb.run(["query", "ledger"]);
+      const jsonRun = await sb.run(["query", "--json", "ledger"]);
+      for (const run of [hook, plain, jsonRun]) {
+        assert.equal(run.code, 0, run.stderr);
+        assert.match(run.stdout, /The ledger decision remains usable\./);
+        assert.match(run.stdout, /\/query failed with 402: Credits exhausted/);
+        for (const value of unsafe) assert.ok(!run.stdout.includes(value), "untrusted failure content reached stdout");
+        assert.doesNotMatch(run.stdout, /llm_prompt|tabular_data/);
+      }
+    })
+  );
+
+  test("query honors -- before literal arguments resembling flags", async () =>
+    isolated("query-terminator", {}, async ({ sim, sb }) => {
+      const plain = await sb.run(["query", "--max-inline-bytes=8000", "--", "--json", "--max-inline-bytes=12"]);
+      assert.equal(plain.code, 0, plain.stderr);
+      assert.match(plain.stdout, /^<hydradb-context>/);
+      assert.equal(sim.requests.at(-1).json.query, "--json --max-inline-bytes=12");
+      const json = await sb.run(["query", "--json", "--", "--max-inline-bytes=abc", "as written"]);
+      assert.equal(json.code, 0, json.stderr);
+      assert.equal(parseStdoutJson(json.stdout).query, "--max-inline-bytes=abc as written");
+      assert.equal(sim.requests.at(-1).json.query, "--max-inline-bytes=abc as written");
+    })
+  );
+
   test("Stop with stop_hook_active sends nothing", async () =>
     isolated("guard", { HYDRADB_CAPTURE_MODE: "both" }, async ({ sim, sb, reset }) => {
       await runHook(sb, "user-prompt-submit", hookInput.userPromptSubmit(sb, "g1", "What is the rollback plan for this release?"), { env: { HYDRADB_AUTO_RECALL: "false" } });

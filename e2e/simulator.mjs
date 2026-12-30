@@ -63,8 +63,7 @@ function okResponse(family, request, overrides) {
     const kind = request.json?.type === "knowledge" ? "knowledge" : "memory";
     const response = clone(FIXTURES.families.query[`ok_${kind}`]);
     if (overrides.queryResponses?.[kind]) {
-      response.body = overrides.queryResponses[kind];
-      return response;
+      return { ...response, ...overrides.queryResponses[kind] };
     }
     if (overrides.queryChunks?.[kind]) {
       response.body.data.chunks = overrides.queryChunks[kind];
@@ -217,8 +216,8 @@ export async function startSimulator({ slowMs = 3500 } = {}) {
     setQueryChunks(kind, chunks) {
       overrides.queryChunks = { ...(overrides.queryChunks || {}), [kind]: chunks };
     },
-    setQueryResponse(kind, body) {
-      overrides.queryResponses = { ...overrides.queryResponses, [kind]: body };
+    setQueryResponse(kind, body, status = 200) {
+      overrides.queryResponses = { ...overrides.queryResponses, [kind]: { body, status } };
     },
     clear() {
       requests.length = 0;

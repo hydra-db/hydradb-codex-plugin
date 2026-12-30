@@ -46,6 +46,9 @@ function cells(line) {
 }
 
 const cellText = (cell) => cell.replace(/\\([\\|_*`])/g, "$1").trim();
+const BLOCK_START = /^ {0,3}(?:#{1,6}(?:\s|$)|>|```|~~~|<|(?:[-+*]|\d{1,9}[.)])\s)/;
+const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+const isTableRow = (line) => line.trim() && !BLOCK_START.test(line) && !THEMATIC_BREAK.test(line);
 
 function redactTables(text, values) {
   const lines = text.split("\n");
@@ -54,6 +57,7 @@ function redactTables(text, values) {
     if (!divider.count || !divider.parts.slice(divider.offset, divider.offset + divider.count)
       .every((cell) => /^\s*:?-+:?\s*$/.test(cell))) continue;
     const header = cells(lines[i]);
+    if (!header.count && divider.count === 1 && isTableRow(lines[i])) header.count = 1;
     if (header.count !== divider.count) continue;
 
     const unsafe = new Set();
@@ -64,7 +68,9 @@ function redactTables(text, values) {
     let end = i + 2;
     const rows = [];
     for (; end < lines.length; end++) {
+      if (!isTableRow(lines[end])) break;
       const row = cells(lines[end]);
+      if (!row.count && header.count === 1) row.count = 1;
       if (!row.count) break;
       rows.push(row);
       for (let col = 0; col < row.count; col++) {
@@ -93,9 +99,7 @@ export function redactRecallText(text, values = new Set()) {
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(\n*)$/, "[REDACTED:private-key]$1")
     .replace(/^(?:[A-Za-z0-9+/=]+\n)*-----END [A-Z ]*PRIVATE KEY-----/gm, "[REDACTED:private-key]");
   let safe = redactTables(withoutKeys, values);
-  // A credential value can also appear in prose or in a table with a display alias
-  // and a broken divider. Don't replace common scalar cells throughout unrelated prose.
-  const strings = [...values].filter((value) => value.length >= 4 && !/^(?:true|false|null|\d+)$/i.test(value));
+  const strings = [...values].filter((value) => value.length >= 4 || /^(?:true|false|[-+]?\d+(?:\.\d+)?)$/i.test(value));
   if (strings.length) {
     const alternatives = strings.sort((a, b) => b.length - a.length)
       .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
@@ -107,6 +111,7 @@ export function redactRecallText(text, values = new Set()) {
 const EMPTY_PROMPT = /^(?:# Instructions\n\nThis is the response markdown for the query: [^\n]*\n\n)?No results found for this query\.$/;
 const RESULT_START = /^### (R?)(\d+)\. [^\n]+\n((?:- \*\*[^\n]*\n)+)/gm;
 const SECTION_START = /^## [^\n]+\n\n(?:Facts from the knowledge graph|Dated facts relevant to this query|Answers from searching the connected|Counts and lists of the collection|The graph queries the search ran|What the knowledge graph records|The documents the results above came from)/gm;
+const SOURCES_START = /^## Sources\n\nThe documents the results above came from, each listed once\.\n\n/gm;
 
 function resultBoundaries(text, chunks, originals) {
   const candidates = [...text.matchAll(RESULT_START)].flatMap((match) => {
@@ -141,6 +146,25 @@ function unwrapWorkspaceFile(line) {
   return line;
 }
 
+function corroboratedSources(text, ids, after) {
+  const candidate = [...text.matchAll(SOURCES_START)].at(-1);
+  if (!candidate || candidate.index < after) return "";
+  let fence = "";
+  for (const [, run, info] of text.slice(0, candidate.index).matchAll(/^ {0,3}(`{3,}|~{3,})([^\n]*)$/gm)) {
+    if (!fence) fence = run;
+    else if (run[0] === fence[0] && run.length >= fence.length && !info.trim()) fence = "";
+  }
+  if (fence) return "";
+  const list = text.slice(candidate.index + candidate[0].length).trim().split("\n").filter((line) => line.trim());
+  const seen = new Set();
+  return list.length && list.every((line, index) => {
+    const match = /^(\d+)\. \*\*.+\*\* \([^\n)]*\bid: ([^\n)]+)\)(?:[ \t]+.*)?$/.exec(line);
+    if (!match || Number(match[1]) !== index + 1 || !ids.has(match[2]) || seen.has(match[2])) return false;
+    seen.add(match[2]);
+    return true;
+  }) ? text.slice(candidate.index) : "";
+}
+
 export function normalizeServerPrompt(value, chunks, originals, credentials) {
   if (typeof value !== "string") return [];
   const text = normalizeText(value).trim()
@@ -148,6 +172,7 @@ export function normalizeServerPrompt(value, chunks, originals, credentials) {
   if (!text || (!chunks.length && EMPTY_PROMPT.test(text))) return [];
 
   const results = resultBoundaries(text, chunks, originals);
+  const ids = new Set(chunks.flatMap((chunk) => [chunk?.source_id, chunk?.id]));
   const starts = [...new Set([0, ...results.map(({ start }) => start)])];
   const parts = [];
   const safe = (part) => redactRecallText(part.replace(/^\{.*"hydradb:\/\/workspace\/.*\}$/gm, unwrapWorkspaceFile), credentials);
@@ -165,9 +190,14 @@ export function normalizeServerPrompt(value, chunks, originals, credentials) {
     // Section headings can also occur in stored Markdown. Do not split anything
     // inside a verified result except the server suffix after its original body.
     const originalEnd = originalAt + originalSafe.length;
-    const suffix = !chunks.length || (!result && results.length) ? 0
+    let suffix = !chunks.length || (!result && results.length) ? 0
       : originalAt !== -1 && i === starts.length - 1 && !/^\s*\*\*Enriched content:\*\*/.test(body.slice(originalEnd))
         ? originalEnd : body.length;
+    if (result && i === starts.length - 1 && suffix === body.length) {
+      const source = corroboratedSources(raw, ids, contentAt === -1 ? result.metadataEnd - start : contentAt + original.length);
+      const safeSource = source && safe(source);
+      if (safeSource && body.endsWith(safeSource)) suffix -= safeSource.length;
+    }
     if (suffix === body.length) {
       parts.push({ text: body, rank: result?.rank ?? 0, result: !!result });
       continue;
@@ -175,7 +205,7 @@ export function normalizeServerPrompt(value, chunks, originals, credentials) {
     const prefix = body.slice(0, suffix);
     const sections = body.slice(suffix);
     const offsets = [...sections.matchAll(SECTION_START)].map((match) => match.index);
-    if (offsets[0] !== 0) offsets.unshift(0);
+    if (offsets[0] !== 0 || result) offsets.unshift(0);
     const [first, ...rest] = offsets.map((offset, n) => sections.slice(offset, offsets[n + 1]));
     const joined = prefix + first;
     if (joined) parts.push({ text: joined, rank: result?.rank ?? 0, result: !!result });
