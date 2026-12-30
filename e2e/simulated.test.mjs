@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { describe, test } from "node:test";
 
@@ -90,6 +91,43 @@ function assertCommandBounded(run) {
 function assertNoKey(run) {
   assert.ok(!run.stdout.includes(KEY), "API key printed to stdout");
   assert.ok(!run.stderr.includes(KEY), "API key printed to stderr");
+}
+
+function overflowPath(text) {
+  const pointer = /; read the whole text in ("(?:\\.|[^"\\])*")\]\n<\/hydradb-context>/.exec(text);
+  assert.ok(pointer, "the omitted text has no readable file");
+  return JSON.parse(pointer[1]);
+}
+
+function recallFixture(size, unit = "The release checklist requires review. ") {
+  const decision = "Decision: the launch codename is HERON-77.";
+  const chunks = Array.from({ length: 12 }, (_, index) => {
+    const number = index + 1;
+    const tail = ` TAIL-RESULT-${number}-END`;
+    const start = `START-RESULT-${number} `;
+    const filler = unit.repeat(Math.ceil(size / unit.length));
+    return {
+      id: `manual-memory:fixture-${number}`,
+      source_title: `Fixture source ${number}`,
+      chunk_content: `${start}${filler.slice(0, size - start.length - tail.length)}${tail}`
+    };
+  });
+  const entries = chunks.map((chunk, index) => [
+    `### ${index + 1}. ${chunk.source_title}`,
+    `- **Relevance:** 0.72 · **Type:** memory`,
+    `- **Id:** ${chunk.id}`,
+    "",
+    "**Original content:**",
+    chunk.chunk_content
+  ].join("\n"));
+  const llm_prompt = [
+    "# Instructions",
+    "This is the response markdown for the query: launch history",
+    decision,
+    "## Results\n\nThe chunks retrieved for this query, ranked by relevance to it. Cite them by number, e.g. [1].",
+    ...entries
+  ].join("\n\n");
+  return { body: { success: true, data: { chunks, llm_prompt } }, decision, entries };
 }
 
 // ---- route family x simulated result ---------------------------------------------------
@@ -421,14 +459,16 @@ describe("every hook and command against good answers", { concurrency: 8 }, () =
     isolated("whole", {}, async ({ sim, sb }) => {
       const stored = Array.from({ length: 6 }, (_, i) => `Fact ${i + 1}: the ledger service rotates its signing certificate on the first Monday of each quarter.`).join(" ");
       const [recorded] = FIXTURES.families.query.ok_memory.body.data.chunks;
+      const title = recorded.source_title;
       sim.setQueryChunks("memory", [{ ...recorded, chunk_content: stored, extra_context_ids: null }]);
       const json = parseStdoutJson((await sb.run(["query", "--json", "ledger certificate"])).stdout);
       assert.equal(json.memory.chunks[0].text, stored, "query --json changed the stored text");
+      assert.ok(json.additionalContext.includes(`Source: ${title}\n${stored}\n`));
       const text = (await sb.run(["query", "ledger certificate"])).stdout;
-      assert.ok(text.includes(`: ${stored}\n`), "query changed the stored text");
+      assert.ok(text.includes(`- ${title}: ${stored}\n`), "query changed the stored title or text");
       const hook = await runHook(sb, "user-prompt-submit", hookInput.userPromptSubmit(sb, "w1", "When does the ledger certificate rotate?"));
       assertHookContract("user-prompt-submit", hook);
-      assert.ok(hookContext(parseStdoutJson(hook.stdout)).includes(`\n${stored}\n`), "the injected context changed the stored text");
+      assert.ok(hookContext(parseStdoutJson(hook.stdout)).includes(`Source: ${title}\n${stored}\n`), "the injected context changed the stored title or text");
     })
   );
 
@@ -452,10 +492,106 @@ describe("every hook and command against good answers", { concurrency: 8 }, () =
       assertHookContract("user-prompt-submit", hook);
       const context = hookContext(parseStdoutJson(hook.stdout));
       assert.ok(context.length <= 1200, `block is ${context.length} characters`);
-      const chunkCut = /\[truncated: (\d+) more characters; source memory-1\]/.exec(context);
-      assert.ok(chunkCut, "the 700 character chunk cap cut the note and the block does not say so");
-      // Chunk 2 is cut by the block cap and chunk 3 never starts.
-      assert.match(context, /\nChunk 2\n[\s\S]* \[truncated: \d+ more characters, 1 more result not shown; query HydraDB for the rest\]\n<\/hydradb-context>$/);
+      assert.doesNotMatch(context, /^Chunk \d+/m, "the cap must not cut a result in the middle");
+      assert.match(context, /\[omitted: 3 results; read the whole text in /);
+      const whole = await fs.readFile(overflowPath(context), "utf8");
+      for (const n of [1, 2, 3]) assert.ok(whole.includes(`Chunk ${n}\nSource: ${recorded.source_title}\n${stored}\n`));
+    })
+  );
+
+  for (const [size, count] of [[900, 9], [1700, 5]]) {
+    test(`full server recall reaches the model-facing surfaces (${size} characters per result)`, async () =>
+      isolated("full-recall", { HYDRADB_MAX_MEMORY_RESULTS: "12" }, async ({ sim, sb }) => {
+        const { body, decision, entries } = recallFixture(size);
+        sim.setQueryResponse("memory", body);
+
+        const jsonRun = await sb.run(["query", "--json", "launch history"]);
+        assert.equal(jsonRun.code, 0, jsonRun.stderr);
+        const json = parseStdoutJson(jsonRun.stdout);
+        assert.equal(json.memory.chunks.length, 12);
+        assert.ok(json.memory.chunks.every(({ text }) => text.length <= 1200));
+        assert.ok(json.additionalContext?.includes(body.data.llm_prompt), "JSON must expose the exact full server prompt, not the clipped chunks");
+
+        for (const command of ["query", "recall"]) {
+          const run = await sb.run([command, "launch history"]);
+          assert.equal(run.code, 0, run.stderr);
+          assert.equal(run.stdout.trimEnd(), json.additionalContext);
+        }
+
+        const input = hookInput.userPromptSubmit(sb, "full-recall", "launch history");
+        const hook = await runHook(sb, "user-prompt-submit", input);
+        assertHookContract("user-prompt-submit", hook);
+        const context = hookContext(parseStdoutJson(hook.stdout));
+        assert.ok(Buffer.byteLength(context) <= 10000);
+        assert.ok(context.includes(decision));
+        for (const [index, entry] of entries.entries()) {
+          assert.equal(context.includes(entry), index < count);
+          if (index >= count) assert.ok(!context.includes(`START-RESULT-${index + 1} `), "a result was sliced");
+        }
+        assert.match(context, new RegExp(`\\[omitted: ${12 - count} results;`));
+        const rest = overflowPath(context);
+        assert.equal(await fs.readFile(rest, "utf8"), json.additionalContext);
+        assert.equal((await fs.stat(rest)).mode & 0o777, 0o600);
+        assert.equal((await fs.stat(path.dirname(rest))).mode & 0o777, 0o700);
+
+        const second = await runHook(sb, "user-prompt-submit", input);
+        assert.ok(hookContext(parseStdoutJson(second.stdout)).includes(decision));
+
+        const small = await sb.run(["query", "--max-inline-bytes=4100", "launch history"]);
+        assert.equal(small.code, 0, small.stderr);
+        assert.ok(Buffer.byteLength(small.stdout) <= 4100);
+        assert.ok(small.stdout.includes(entries[0]));
+        assert.equal(await fs.readFile(overflowPath(small.stdout), "utf8"), json.additionalContext);
+        assert.ok(sim.requests.every((request) => request.json.max_results === 12));
+      })
+    );
+  }
+
+  test("recall overflow ignores transcript paths and never follows a symlinked recall directory", async () =>
+    isolated("unsafe-recall-dir", {}, async ({ sim, sb }) => {
+      const { body, decision } = recallFixture(1700);
+      sim.setQueryResponse("memory", body);
+      const outside = path.join(sb.home, "foreign project");
+      await fs.mkdir(outside, { mode: 0o700 });
+      const transcript = path.join(outside, "link-target.jsonl");
+      await fs.writeFile(transcript, "original transcript");
+      const input = {
+        ...hookInput.userPromptSubmit(sb, "link-target", "launch history"),
+        transcript_path: transcript
+      };
+      const first = await runHook(sb, "user-prompt-submit", input);
+      const pointer = overflowPath(hookContext(parseStdoutJson(first.stdout)));
+      const folder = path.join(sb.dataDir, "recall");
+      assert.equal(path.dirname(pointer), await fs.realpath(folder));
+
+      await fs.rm(folder, { recursive: true });
+      await fs.symlink(outside, folder, "dir");
+      const blocked = await runHook(sb, "user-prompt-submit", input);
+      assertHookContract("user-prompt-submit", blocked);
+      const text = hookContext(parseStdoutJson(blocked.stdout));
+      assert.ok(text.includes(decision));
+      assert.match(text, /use query --json for full text/);
+      assert.doesNotMatch(text, /read the whole text in/);
+      assert.deepEqual(await fs.readdir(outside), ["link-target.jsonl"]);
+      assert.equal(await fs.readFile(transcript, "utf8"), "original transcript");
+    })
+  );
+
+  test("recall reports malformed limits rather than silently applying a default plugin cap", async () =>
+    isolated("invalid-recall-limit", { HYDRADB_MAX_CONTEXT_CHARS: "not-a-number" }, async ({ sim, sb }) => {
+      const { body } = recallFixture(900);
+      sim.setQueryResponse("memory", body);
+      const doctor = parseStdoutJson((await sb.run(["doctor", "--json"])).stdout);
+      assert.equal(doctor.resolvedConfig.maxContextChars, null);
+      assert.ok(doctor.errors.includes("HYDRADB_MAX_CONTEXT_CHARS must be a number"));
+
+      const belowMin = { env: { HYDRADB_MAX_CONTEXT_CHARS: "300" } };
+      const bad = parseStdoutJson((await sb.run(["doctor", "--json"], belowMin)).stdout);
+      assert.equal(bad.resolvedConfig.maxContextChars, null);
+      assert.ok(bad.errors.includes("maxContextChars must be >= 512"));
+      const hook = await runHook(sb, "user-prompt-submit", hookInput.userPromptSubmit(sb, "e1", "launch history"), belowMin);
+      assertHookContract("user-prompt-submit", hook);
+      assert.ok(Buffer.byteLength(hookContext(parseStdoutJson(hook.stdout))) > 7000, "an invalid setting silently restored the old cap");
     })
   );
 

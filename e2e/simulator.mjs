@@ -62,9 +62,14 @@ function okResponse(family, request, overrides) {
   if (family === "query") {
     const kind = request.json?.type === "knowledge" ? "knowledge" : "memory";
     const response = clone(FIXTURES.families.query[`ok_${kind}`]);
+    if (overrides.queryResponses?.[kind]) {
+      response.body = overrides.queryResponses[kind];
+      return response;
+    }
     if (overrides.queryChunks?.[kind]) {
       response.body.data.chunks = overrides.queryChunks[kind];
       response.body.data.sources = [];
+      delete response.body.data.llm_prompt;
     }
     return response;
   }
@@ -90,8 +95,7 @@ function emptyListResponse(family, request) {
   const response = okResponse(family, request, {});
   const data = response.body.data;
   if (family === "query") {
-    data.chunks = [];
-    data.sources = [];
+    response.body.data = { chunks: [], sources: [], llm_prompt: "No results found for this query." };
   } else {
     data.results = [];
     data.success_count = 0;
@@ -212,6 +216,9 @@ export async function startSimulator({ slowMs = 3500 } = {}) {
     /** Serve these chunks for good queries of one kind ("memory" or "knowledge"). */
     setQueryChunks(kind, chunks) {
       overrides.queryChunks = { ...(overrides.queryChunks || {}), [kind]: chunks };
+    },
+    setQueryResponse(kind, body) {
+      overrides.queryResponses = { ...overrides.queryResponses, [kind]: body };
     },
     clear() {
       requests.length = 0;
