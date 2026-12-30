@@ -29,6 +29,8 @@ const scriptFiles = [
   "scripts/lib/engine-runner.mjs",
   "scripts/lib/host.mjs",
   "scripts/lib/hydra-client.mjs",
+  "scripts/lib/recall-output.mjs",
+  "scripts/lib/recall-prompt.mjs",
   "scripts/lib/sanitize.mjs",
   "scripts/lib/state.mjs",
   "scripts/lib/workspace-sync.mjs"

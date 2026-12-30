@@ -9,6 +9,7 @@ import process from "node:process";
 import { formatStatus, loadConfig, noApiKeyMessage, PROJECT_CONFIG_FILES } from "./lib/config.mjs";
 import { HOST } from "./lib/host.mjs";
 import { buildHydraContextBlock } from "./lib/context-format.mjs";
+import { recallOutput } from "./lib/recall-output.mjs";
 import {
   combineRecallErrors,
   DEFAULT_MEMORY_CAPTURE_INSTRUCTIONS,
@@ -580,12 +581,14 @@ async function handleUserPromptSubmit() {
   }
 
   if (!client || !configResult.config.autoRecall) {
+    const errors = configResult.errors.map(redactSecrets);
     state.lastRecall = {
       sessionId: input.session_id || "unknown",
-      query: prompt || rawPrompt,
+      query: prompt,
       searchMode: configResult.config.searchMode,
       skipped: true,
       reason: client ? "auto-recall-disabled" : "not-configured",
+      ...(errors.length ? { errors } : {}),
       updatedAt: now
     };
     await writeState(dataDir, state);
@@ -617,12 +620,13 @@ async function handleUserPromptSubmit() {
 
   const recall = await performRecall(client, configResult.config, prompt);
 
-  const additionalContext = buildHydraContextBlock({
+  const additionalContext = await recallOutput({
     query: prompt,
-    memory: recall.memory,
-    knowledge: recall.knowledge,
-    errors: recall.errors,
-    maxContextChars: configResult.config.maxContextChars
+    ...recall
+  }, {
+    dataDir,
+    maxContextChars: configResult.config.maxContextChars,
+    maxBytes: HOST.hookOutputBytes
   });
 
   state.lastRecall = {
@@ -787,7 +791,7 @@ function usage() {
       "  node scripts/plugin.mjs user-prompt-submit",
       "  node scripts/plugin.mjs post-tool-use",
       "  node scripts/plugin.mjs stop",
-      "  node scripts/plugin.mjs query [--json] <query>",
+      "  node scripts/plugin.mjs query [--json|--max-inline-bytes=N] <query>",
       "  node scripts/plugin.mjs ingest [--json] [--force]            (sync workspace)",
       "  node scripts/plugin.mjs ingest --note [--json] <text>        (store a memory)",
       "  node scripts/plugin.mjs ingest --session [--json] [id]       (upsert session)",
@@ -818,7 +822,7 @@ function formatStatusText(summary) {
     `ingestionMode: ${summary.resolvedConfig.ingestionMode}`,
     `recallMode: ${summary.resolvedConfig.recallMode}`,
     `graphContext: ${summary.resolvedConfig.graphContext}`,
-    `maxContextChars: ${summary.resolvedConfig.maxContextChars}`,
+    `maxContextChars: ${summary.resolvedConfig.maxContextChars ?? "not set"}`,
     `requestTimeoutMs: ${summary.resolvedConfig.requestTimeoutMs}`,
     `writeTimeoutMs: ${summary.resolvedConfig.writeTimeoutMs}`,
     `maxMemoryCharsPerChunk: ${summary.resolvedConfig.maxMemoryCharsPerChunk}`,
@@ -832,11 +836,9 @@ function formatStatusText(summary) {
 
 // With no API key, say how to get one; a key without a database keeps the short message.
 function notConfiguredError(runtime) {
-  return new Error(
-    runtime.configResult.config.apiKey
-      ? "HydraDB is not configured"
-      : `HydraDB is not configured.\n${noApiKeyMessage()}`
-  );
+  const { config, errors } = runtime.configResult;
+  const message = config.apiKey ? "HydraDB is not configured" : `HydraDB is not configured.\n${noApiKeyMessage()}`;
+  return new Error([message, ...errors.map(redactSecrets)].join("\n"));
 }
 
 async function handleStatus(args) {
@@ -860,6 +862,7 @@ function formatLastRecallText(lastRecall) {
 
   if (lastRecall.skipped) {
     lines.push(`reason: ${lastRecall.reason || "unknown"}`);
+    if (lastRecall.errors?.length) lines.push(`errors: ${lastRecall.errors.join(" | ")}`);
     return lines.join("\n");
   }
 
@@ -987,52 +990,23 @@ async function handleSaveSession(args) {
   );
 }
 
-function renderRecallText(result) {
-  const lines = [];
-
-  if (result.searchMode === "memory" || result.searchMode === "both") {
-    lines.push("Memories:");
-    if (result.memory.chunks.length) {
-      for (const chunk of result.memory.chunks) {
-        lines.push(`- ${chunk.title || "Memory"}: ${chunk.text}`);
-      }
-    } else {
-      lines.push("- none");
-    }
-  }
-
-  if (result.searchMode === "both") {
-    lines.push("");
-  }
-
-  if (result.searchMode === "knowledge" || result.searchMode === "both") {
-    lines.push("Knowledge:");
-    if (result.knowledge.chunks.length) {
-      for (const chunk of result.knowledge.chunks) {
-        lines.push(`- ${chunk.title || "Knowledge"}: ${chunk.text}`);
-      }
-    } else {
-      lines.push("- none");
-    }
-  }
-
-  if (result.errors.length) {
-    lines.push("");
-    lines.push(`errors: ${result.errors.join(" | ")}`);
-  }
-
-  return lines.join("\n");
-}
-
 async function handleRecall(args, commandName = "recall") {
-  const jsonMode = args.includes("--json");
-  const rawQuery = args.filter((arg) => arg !== "--json").join(" ").trim();
+  const terminator = args.indexOf("--");
+  const options = terminator === -1 ? args : args.slice(0, terminator);
+  const literal = terminator === -1 ? [] : args.slice(terminator + 1);
+  const jsonMode = options.includes("--json");
+  const inlineArg = options.find((arg) => arg.startsWith("--max-inline-bytes="));
+  const maxBytes = inlineArg ? Number(inlineArg.slice("--max-inline-bytes=".length)) : HOST.commandOutputBytes;
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 512 || (jsonMode && inlineArg)) {
+    throw new Error("--max-inline-bytes must be an integer of at least 512 and is only for plain query output");
+  }
+  const runtime = await getRuntime();
+  const rawQuery = [...options.filter((arg) => arg !== "--json" && arg !== inlineArg), ...literal].join(" ").trim();
   const query = redactSecrets(rawQuery).trim();
   if (!query) {
     throw new Error(`${commandName} requires a query`);
   }
 
-  const runtime = await getRuntime();
   if (!runtime.client) {
     throw notConfiguredError(runtime);
   }
@@ -1043,11 +1017,13 @@ async function handleRecall(args, commandName = "recall") {
   };
 
   if (jsonMode) {
-    emitJson(payload);
+    const additionalContext = buildHydraContextBlock(payload);
+    emitJson({ ...(additionalContext ? { additionalContext } : {}), ...payload });
     return;
   }
 
-  process.stdout.write(`${renderRecallText(payload)}\n`);
+  const text = await recallOutput(payload, { dataDir: runtime.dataDir, legacyText: true, maxBytes: maxBytes - 1 });
+  if (text) process.stdout.write(`${text}\n`);
 }
 
 async function handleSyncWorkspace(args) {

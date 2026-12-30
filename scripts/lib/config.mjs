@@ -67,7 +67,7 @@ export const DEFAULTS = {
   ingestionMode: "memory",
   recallMode: "fast",
   graphContext: true,
-  maxContextChars: 7000,
+  maxContextChars: null,
   maxMemoryResults: 6,
   maxKnowledgeResults: 4,
   requestTimeoutMs: 15000,
@@ -229,7 +229,7 @@ function parseNumber(value, fallback, errors, label, options = {}) {
     return fallback;
   }
 
-  if (typeof value !== "number" || Number.isNaN(value)) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
     errors.push(`${label} must be a number`);
     return fallback;
   }
@@ -309,13 +309,15 @@ function parseEnvBoolean(name, errors) {
   return undefined;
 }
 
-function parseEnvNumber(name) {
+function parseEnvNumber(name, errors) {
   const value = envOrUndefined(name);
   if (value == null || value === "") {
     return undefined;
   }
   const parsed = Number(value);
-  return Number.isNaN(parsed) ? undefined : parsed;
+  if (Number.isFinite(parsed)) return parsed;
+  errors?.push(`${name} must be a number`);
+  return undefined;
 }
 
 function applyKnownKeys(baseConfig, incoming, sourceLabel, errors) {
@@ -362,7 +364,7 @@ export async function loadConfig(cwd, dataDir) {
       merged = applyKnownKeys(merged, parsed, filePath, errors);
       sources.push(filePath);
     } catch (error) {
-      errors.push(`${filePath}: ${error.message}`);
+      errors.push(`${filePath}: ${error instanceof SyntaxError ? "invalid JSON" : error.message}`);
     }
   }
 
@@ -383,7 +385,7 @@ export async function loadConfig(cwd, dataDir) {
     autoIngest: parseEnvBoolean("HYDRADB_AUTO_INGEST", errors),
     graphContext: parseEnvBoolean("HYDRADB_GRAPH_CONTEXT", errors),
     debug: parseEnvBoolean("HYDRADB_DEBUG", errors),
-    maxContextChars: parseEnvNumber("HYDRADB_MAX_CONTEXT_CHARS"),
+    maxContextChars: parseEnvNumber("HYDRADB_MAX_CONTEXT_CHARS", errors),
     maxMemoryResults: parseEnvNumber("HYDRADB_MAX_MEMORY_RESULTS"),
     maxKnowledgeResults: parseEnvNumber("HYDRADB_MAX_KNOWLEDGE_RESULTS"),
     requestTimeoutMs: parseEnvNumber("HYDRADB_REQUEST_TIMEOUT_MS"),

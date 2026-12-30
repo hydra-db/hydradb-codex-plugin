@@ -31,9 +31,9 @@ current install flow.
 
 ## Configuration & usage
 
-Config keys, environment overrides, capture/search/ingest modes, and the slash
-commands are identical to the Claude Code plugin - see [docs/usage.md](docs/usage.md)
-and `config.example.json`.
+See [docs/usage.md](docs/usage.md) and `config.example.json` for configuration and usage.
+Codex receives complete recall results that fit its inline budget. When results are
+omitted, use the named overflow file to read the full safe text.
 
 ## HydraDB API
 

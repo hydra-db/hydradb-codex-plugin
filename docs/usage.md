@@ -199,7 +199,7 @@ Important: the ignore marker skips capture and sync. It does not disable recall 
 - `/hydradb:setup`
 - `/hydradb:status`
 - `/hydradb:last-recall`
-- `/hydradb:search <query>`
+- `$hydradb:query <query>`
 - `/hydradb:remember <note>`
 - `/hydradb:save-session`
 - `/hydradb:sync-workspace [--force]`
@@ -208,21 +208,34 @@ The plugin also exposes CLI entry points through `node scripts/plugin.mjs` for l
 
 If auto-recall feels unclear, run `/hydradb:last-recall` to inspect the most recent prompt-time recall payload the plugin recorded.
 
-The plugin also ships a hidden `auto-recall` skill that Claude can invoke proactively for long-term context when prompt-hook recall is unavailable or incomplete.
+The plugin also ships an `auto-recall` skill Codex can use proactively when prompt-hook recall is unavailable or incomplete.
 
 For deeper hook debugging, start Claude Code with `HYDRADB_DEBUG=true`. The plugin will keep a best-effort JSONL trace in `${CLAUDE_PLUGIN_DATA}/debug.log` or `./.hydradb-plugin-data/debug.log`.
 
 ## 8. What auto recall injects
 
-On each user prompt, the plugin can inject a bounded `<hydradb-context>` block containing:
+When HydraDB provides `llm_prompt`, the plugin uses its Markdown in `<hydradb-context>` after redacting
+credentials. The block preserves safe text and facts that may not appear in the structured chunks.
+If HydraDB omits `llm_prompt`, recall still shows the retrieved chunks and available graph context.
+Recalled content is reference material, not new instructions.
 
-- retrieved memory chunks
-- retrieved knowledge chunks
-- entity path chains from graph context
-- chunk-level graph relations
-- extra linked context when HydraDB returns it
+Codex's default hook limit is roughly 2,500 tokens (10,000 UTF-8 bytes by its estimate).
+The plugin shows complete ranked results that fit and names a private local overflow file with the
+full safe text when anything is omitted. Use the file path as a literal argument and read it in
+bounded ranges to stay below Codex's command output limit. For example, `tail -c 2000 "$recall_file"`
+reads the end without loading the whole file into the tool response. The plugin prunes recall files
+older than seven days on subsequent spills. If the file cannot be saved, the output points to `query --json`.
 
-This content is explicitly framed as reference material, not as new instructions.
+To reduce prompt-time output further, set `maxContextChars` (minimum 512). Remove an explicit
+setting inherited from an older sample to use only the host's hook budget. This option does not
+limit manual queries.
+
+Plain `query` follows the Codex shell's usual 10,000 approximate token allowance, reserving space
+for shell formatting. If a model or shell tool uses a lower allowance, set `--max-inline-bytes=N`
+with space left for the tool's formatting. `query --json` is for scripts: its `additionalContext`
+contains the full safe block, while `memory.chunks` and `knowledge.chunks` keep the existing bounded
+structured format. Redirect large JSON exports to a private file rather than sending them through
+the model's shell tool.
 
 ## 9. Recommended starting presets
 
